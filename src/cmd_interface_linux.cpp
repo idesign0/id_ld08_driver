@@ -16,7 +16,13 @@
 
 #include "../include/cmd_interface_linux.hpp"
 
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <IOKit/IOKitLib.h>
+#include <IOKit/serial/IOSerialKeys.h>
+#else
 #include <libudev.h>
+#endif
 #include <sys/file.h>
 #include <unistd.h>
 #include <fcntl.h>
@@ -119,6 +125,53 @@ bool CmdInterfaceLinux::Close()
 }
 
 
+#ifdef __APPLE__
+// macOS has no udev: enumerate serial devices through IOKit and take the USB product
+// name from the nearest parent that has one (same pairs the udev path returns).
+static std::string cfStringToStd(CFTypeRef ref)
+{
+  std::string out;
+  if (ref && CFGetTypeID(ref) == CFStringGetTypeID()) {
+    char buf[512];
+    if (CFStringGetCString(static_cast<CFStringRef>(ref), buf, sizeof(buf), kCFStringEncodingUTF8)) {
+      out = buf;
+    }
+  }
+  return out;
+}
+
+bool CmdInterfaceLinux::GetCmdDevices(
+  std::vector<std::pair<std::string,
+  std::string>> & device_list)
+{
+  CFMutableDictionaryRef match = IOServiceMatching(kIOSerialBSDServiceValue);
+  if (!match) {
+    return false;
+  }
+  io_iterator_t iter = 0;
+  if (IOServiceGetMatchingServices(kIOMainPortDefault, match, &iter) != KERN_SUCCESS) {
+    return false;
+  }
+  io_object_t service;
+  while ((service = IOIteratorNext(iter)) != 0) {
+    CFTypeRef path_ref = IORegistryEntryCreateCFProperty(
+      service, CFSTR(kIOCalloutDeviceKey), kCFAllocatorDefault, 0);
+    CFTypeRef product_ref = IORegistryEntrySearchCFProperty(
+      service, kIOServicePlane, CFSTR("USB Product Name"), kCFAllocatorDefault,
+      kIORegistryIterateRecursively | kIORegistryIterateParents);
+    std::string dev_path = cfStringToStd(path_ref);
+    std::string product = cfStringToStd(product_ref);
+    if (path_ref) {CFRelease(path_ref);}
+    if (product_ref) {CFRelease(product_ref);}
+    IOObjectRelease(service);
+    if (!dev_path.empty() && !product.empty()) {
+      device_list.emplace_back(dev_path, product);
+    }
+  }
+  IOObjectRelease(iter);
+  return true;
+}
+#else
 bool CmdInterfaceLinux::GetCmdDevices(
   std::vector<std::pair<std::string,
   std::string>> & device_list)
@@ -158,6 +211,7 @@ bool CmdInterfaceLinux::GetCmdDevices(
   udev_unref(udev);
   return true;
 }
+#endif
 
 bool CmdInterfaceLinux::ReadFromIO(uint8_t * rx_buf, uint32_t rx_buf_len, uint32_t * rx_len)
 {
