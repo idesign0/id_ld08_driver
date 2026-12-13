@@ -42,8 +42,12 @@ target_link_libraries(ld08_driver
   ${std_msgs_TARGETS}
   pthread
   rclcpp::rclcpp
-  udev
 )
+if(APPLE)
+  target_link_libraries(ld08_driver "-framework IOKit" "-framework CoreFoundation")
+else()
+  target_link_libraries(ld08_driver udev)
+endif()
 
 
 ################################################################################
@@ -66,7 +70,9 @@ ament_export_dependencies(
   std_msgs
   sensor_msgs
   pthread
-  udev
 )
+if(NOT APPLE)
+  ament_export_dependencies(udev)
+endif()
 ament_export_include_directories(include)
 ament_package()
